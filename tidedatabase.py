@@ -295,7 +295,7 @@ class DbManage:
             quiet = batched and gap_reset_seconds <= self.BATCH_GAP_QUIET_SECONDS
             (logging.info if quiet else logging.warning)(
               f'insert_tide: sensor {sensor_id} reporting gap of '
-              f'{gap_reset_seconds:.0f}s exceeds '
+              f'{gap_reset_seconds:.1f}s exceeds '
               f'{tracker.OUTLIER_GAP_RESET_SECONDS}s -- resetting outlier '
               f'baseline to re-establish{late}')
         if not accepted:

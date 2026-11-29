@@ -29,6 +29,7 @@ from datetime import datetime, timedelta
 import json
 import requests
 import socket
+import re
 import time
 import serial
 import urllib3.util.connection
@@ -691,11 +692,14 @@ class ReadSensor:
                 if field != '' and field[0].isalpha():
                     code = field[0]
                     raw_value = field[1:]
-                    this_var = self.val.var_type(raw_value, int)
-                    if this_var == -99:
+                    # Parsed here rather than with ValType.var_type(), whose
+                    # failure value (-99) is also a valid signal strength:
+                    # every packet with P-99 used to be thrown away.
+                    if not re.fullmatch(r'-?[0-9]+', raw_value):
                         reason = f'field {field!r} is not a whole number'
                         data_dict = {}
                         break
+                    this_var = int(raw_value)
                     # Field-specific format/range checks -- catch corruption
                     # WITHIN a field (a dropped or flipped digit), not just
                     # entire fields missing from the packet. Checked against
