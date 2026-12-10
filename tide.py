@@ -691,6 +691,10 @@ class Tide:
 
         self.visit = True
         visits_text = visits.get_daily_report()
+        if visits_text is None:
+            # No visits to any tracked page: no report.
+            logging.info('Daily visit report: no visits, nothing sent')
+            return
         email_message = (self.message_time+
           "\n"+visits_text)
         for email_recip in cons.ADMIN_EMAIL:

@@ -628,8 +628,9 @@ class DailyVisitReport:
     pages like the alert form CGI that are visited via POST.
     """
 
-    # Ordered so the report always lists categories in this sequence,
-    # even when a category had zero visits.
+    # Ordered so the report lists categories in this sequence. A category
+    # with no visits is left out, and a day with none at all gives no
+    # report (get_daily_report() returns None).
     CATEGORIES: "OrderedDict[str, tuple[str, ...]]" = OrderedDict(
         [
             ("Tide & Weather", ("/tide.html",)),
@@ -678,12 +679,14 @@ class DailyVisitReport:
             for path in paths:
                 self._path_to_category[path] = label
 
-    def get_daily_report(self) -> str:
+    def get_daily_report(self) -> Optional[str]:
         """
-        Read the access log and return a plain-text visit summary.
+        Read the access log and return a plain-text visit summary, or
+        None if no tracked page was visited -- nothing to report.
 
         This is the method meant to be called once a day (e.g. by a 07:00
-        cron job) to retrieve the previous day's visit counts.
+        cron job) to retrieve the previous day's visit counts. A log that
+        can't be read still gives a message saying so.
         """
         try:
             lines = self.log_path.read_text(errors="replace").splitlines()
@@ -785,14 +788,19 @@ class DailyVisitReport:
         counts: "OrderedDict[str, int]",
         visitors: "OrderedDict[str, set[str]]",
         auto_refresh_counts: "OrderedDict[str, int]",
-    ) -> str:
+    ) -> Optional[str]:
         if report_date is not None:
             date_str = report_date.strftime(self.REPORT_DATE_FORMAT)
         else:
             date_str = "Unknown Date"
 
+        total_hits = sum(counts.values())
+        if total_hits == 0:
+            return None
         lines = [f"Website Activity for {date_str}"]
         for label, count in counts.items():
+            if count == 0:
+                continue
             unique = len(visitors[label])
             line = f"{label}: {unique} Visitor{'s' if unique != 1 else ''} requesting {count} page load{'s' if count != 1 else ''}"
 
@@ -802,7 +810,6 @@ class DailyVisitReport:
 
             lines.append(line)
 
-        total_hits = sum(counts.values())
         total_unique = len(set().union(*visitors.values())) if visitors else 0
         lines.append(
             f"Total: {total_unique} Visitor{'s' if total_unique != 1 else ''} "
