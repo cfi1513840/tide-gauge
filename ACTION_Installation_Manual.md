@@ -773,6 +773,22 @@ development, just the ones likely to recur on a future station.
 - The `TideData` database doesn't need creating: InfluxDB 3 Core
   creates it on tide.py's first write. Until then, queries report
   "database not found", which is expected on a new station.
+- **An empty WAL file stops all writes.** A power cut just as
+  InfluxDB starts a new write-ahead log file can leave that file
+  empty (0 bytes) in `~/influxdb3/data/<node-id>/wal/`. InfluxDB
+  then refuses every write with "another process has written to the
+  WAL ahead of this one", and restarting it doesn't help. The
+  service file's `ExecStartPre` line removes empty `.wal` files
+  before each start, so InfluxDB recovers by itself (it shuts down on
+  this error and systemd restarts it). On a station installed before
+  that line was added, add it with a drop-in:
+  ```bash
+  sudo mkdir -p /etc/systemd/system/influxdb3.service.d
+  printf '[Service]\nExecStartPre=-/usr/bin/find /home/tide/influxdb3/data -type f -name *.wal -empty -print -delete\n' | sudo tee /etc/systemd/system/influxdb3.service.d/empty-wal.conf
+  sudo systemctl daemon-reload
+  ```
+  tide.py also emails and texts the admins when local writes have
+  failed for 15 minutes, and again when they work again.
 - **Queries are limited to 432 data files by default**
   (`--query-file-limit`). A query over too long a time range fails
   with "Query would scan N Parquet files, exceeding the file limit".

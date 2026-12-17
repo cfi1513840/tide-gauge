@@ -48,6 +48,21 @@ import pytz
 import tidecrypto
 import tidehelper
 
+def _duration_text(delta):
+    """'3 days 6 h 40 min' style text for a timedelta."""
+    minutes = int(delta.total_seconds() // 60)
+    days, minutes = divmod(minutes, 1440)
+    hours, minutes = divmod(minutes, 60)
+    parts = []
+    if days:
+        parts.append(f'{days} day' + ('s' if days != 1 else ''))
+    if hours:
+        parts.append(f'{hours} h')
+    if minutes or not parts:
+        parts.append(f'{minutes} min')
+    return ' '.join(parts)
+
+
 class DbManage:
     """Manages access to the sqlite3 and InfluxDB databases"""
     def __init__(self, cons):
@@ -64,6 +79,11 @@ class DbManage:
         self._influxdb_write_api = self.influxdb_client.write_api(
           write_options=SYNCHRONOUS)
         self._write_queue = queue.Queue()
+        # Local write health, for tide.py's alert: None while writes
+        # succeed, else (first failure time, last error, writes refused).
+        # Set only by the write thread; replaced whole, never updated in
+        # place, so the main thread always reads a consistent tuple.
+        self._write_failure = None
         self._write_thread = threading.Thread(
           target=self._write_worker, daemon=True)
         self._write_thread.start()
@@ -132,11 +152,10 @@ class DbManage:
                     break
             try:
                 self._write_local(batch)
+                self._write_succeeded()
             except Exception as errmsg:
                 if len(batch) == 1:
-                    logging.warning(
-                      'insert_tide (background write thread): '+str(errmsg),
-                      exc_info=True)
+                    self._write_failed(errmsg)
                 else:
                     logging.warning(
                       f'insert_tide (background write thread): batch of '
@@ -145,13 +164,42 @@ class DbManage:
                     for point_command in batch:
                         try:
                             self._write_local(point_command)
+                            self._write_succeeded()
                         except Exception as errmsg:
-                            logging.warning(
-                              'insert_tide (background write thread): '
-                              +str(errmsg), exc_info=True)
+                            self._write_failed(errmsg)
             finally:
                 for _ in batch:
                     self._write_queue.task_done()
+
+    def _write_succeeded(self):
+        if self._write_failure:
+            since, _, count = self._write_failure
+            logging.info(
+              f'Local InfluxDB writes working again after '
+              f'{_duration_text(datetime.now() - since)} '
+              f'({count} writes refused)')
+            self._write_failure = None
+
+    def _write_failed(self, errmsg):
+        """Record a refused write. The first failure of a run is logged
+        with its traceback; the rest only by their message, so an outage
+        doesn't fill the log with thousands of identical tracebacks."""
+        if self._write_failure is None:
+            logging.warning(
+              'insert_tide (background write thread): '+str(errmsg),
+              exc_info=True)
+            self._write_failure = (datetime.now(), str(errmsg), 1)
+        else:
+            since, _, count = self._write_failure
+            logging.warning(
+              'insert_tide (background write thread): '+str(errmsg))
+            self._write_failure = (since, str(errmsg), count + 1)
+
+    def local_write_failure(self):
+        """None while local InfluxDB writes are succeeding; otherwise
+        (time of the first refused write, last error text, number of
+        writes refused since)."""
+        return self._write_failure
 
     def _write_local(self, points):
         """One write request to local InfluxDB: a Point or a list of them."""

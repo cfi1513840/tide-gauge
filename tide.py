@@ -177,6 +177,9 @@ class Tide:
         self.last_db_copy_time = self.current_time
         self.last_cloud_sync_time = self.current_time
         self.main_loop_count = 0
+        # Set once the admins have been told local InfluxDB is refusing
+        # writes, so they get one alert and one all-clear per outage.
+        self.local_write_alerted = False
         state.debug = 0
         self.tide1 = 0
         self.tide2 = 0
@@ -512,6 +515,7 @@ class Tide:
 
                 #print (self.message_time+' One minute processing')
                 self.main_loop_count = 0
+                self.check_local_writes()
                 # Start this minute's InfluxDB Cloud read on its background
                 # thread; poll() picks up the results on the next passes.
                 if cloud_reader:
@@ -686,6 +690,51 @@ class Tide:
                 time.sleep(delay)
             else:
                 pass
+
+    # Minutes local InfluxDB must have refused every write before the
+    # admins are alerted: long enough to ride out an InfluxDB restart.
+    LOCAL_WRITE_ALERT_MINUTES = 15
+
+    def check_local_writes(self):
+        """Once a minute: alert the admins (email and SMS) when local
+        InfluxDB has refused every write for LOCAL_WRITE_ALERT_MINUTES,
+        and again when writes work again. While it refuses them no
+        readings are stored, and the display and web page run dry."""
+        failure = db.local_write_failure()
+        if failure:
+            since, error, count = failure
+            if (not self.local_write_alerted and datetime.now() - since >=
+              timedelta(minutes=self.LOCAL_WRITE_ALERT_MINUTES)):
+                self.local_write_alerted = since
+                text = (f'{self.message_time} Local InfluxDB has refused every '
+                  f'write since {datetime.strftime(since, cons.TIME_FORMAT)} '
+                  f'({count} refused): no readings are being stored. '
+                  f'Last error: {error[:300]}')
+                logging.error(text)
+                self.notify_admins(text)
+        elif self.local_write_alerted:
+            since = self.local_write_alerted
+            self.local_write_alerted = False
+            text = (f'{self.message_time} Local InfluxDB is storing readings '
+              f'again (writes had failed since '
+              f'{datetime.strftime(since, cons.TIME_FORMAT)})')
+            logging.info(text)
+            self.notify_admins(text)
+
+    def notify_admins(self, text):
+        """Send text to every admin by SMS and email."""
+        for twilio_phone_recipient in cons.ADMIN_TEL_NBRS:
+            if twilio_phone_recipient == None:
+                continue
+            notify.send_SMS(twilio_phone_recipient, text, state.debug,
+              cons.STATION_LOCATION)
+        for email_recip in cons.ADMIN_EMAIL:
+            if email_recip == None:
+                continue
+            email_headers = "\r\n".join(["From: " + cons.BREVO_ADDRESS,
+              f"Subject: {cons.STATION_LOCATION} Tide Station Alert Message",
+              "To: "+email_recip, "MIME-Versiion:1.0", "Content-Type:text/html"])
+            notify.send_email(email_recip, email_headers, text, state.debug)
 
     def send_visit_report(self):
 

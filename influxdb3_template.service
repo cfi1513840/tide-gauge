@@ -13,6 +13,13 @@ StartLimitBurst=10
 Type=simple
 User=tide
 Group=tide
+# A power cut while InfluxDB is starting a new WAL file can leave that
+# file empty. InfluxDB then refuses every write ("another process has
+# written to the WAL ahead of this one") and shuts itself down, over and
+# over, until the file is removed. An empty file holds no data, so remove
+# any before each start; find lists them in the journal. The leading "-"
+# lets InfluxDB start even if find fails.
+ExecStartPre=-/usr/bin/find /home/tide/influxdb3/data -type f -name *.wal -empty -print -delete
 ExecStart=/usr/local/bin/influxdb3 serve --node-id=testbelfasttide --http-bind=127.0.0.1:8181 --object-store=file --data-dir=/home/tide/influxdb3/data --plugin-dir=/home/tide/influxdb3/plugins
 Restart=always
 RestartSec=5
