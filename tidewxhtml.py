@@ -22,7 +22,7 @@ import os
 import io
 import logging
 import pytz
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import time
 import sqlite3
 from dotenv import load_dotenv, find_dotenv
@@ -70,6 +70,43 @@ class CreateWxHTML:
       '</div>\n'
       '</body>\n'
       '</html>\n')
+
+    # api.weather.gov sometimes answers from a cache with an out-of-date
+    # forecast and a normal HTTP 200. A forecast issued longer ago than
+    # this (offices update theirs several times a day), or whose first
+    # period has already ended, is treated as a failed fetch.
+    FORECAST_MAX_AGE = timedelta(hours=18)
+
+    @staticmethod
+    def _nws_time(text):
+        """An api.weather.gov ISO time as an aware datetime."""
+        return datetime.fromisoformat(text.replace('Z', '+00:00'))
+
+    def _check_age(self, properties, what, periods=None):
+        """Raise ForecastUnavailable if the forecast is out of date."""
+        now = datetime.now(timezone.utc)
+        issued = properties.get('updateTime')
+        if issued:
+            try:
+                issued_dt = self._nws_time(issued)
+            except ValueError:
+                issued_dt = None
+            if issued_dt and now - issued_dt > self.FORECAST_MAX_AGE:
+                local = issued_dt.astimezone().replace(tzinfo=None)
+                raise ForecastUnavailable(
+                  f'{what}: NWS sent a forecast issued '
+                  f'{tidetime.format_time(local, "datetime")} '
+                  f'({(now - issued_dt).total_seconds()/3600:.0f} h old)')
+        if periods:
+            try:
+                first_end = self._nws_time(periods[0]['endTime'])
+            except (KeyError, ValueError, TypeError):
+                return
+            if first_end < now:
+                local = first_end.astimezone().replace(tzinfo=None)
+                raise ForecastUnavailable(
+                  f'{what}: NWS sent a forecast whose first period ended '
+                  f'{tidetime.format_time(local, "datetime")}')
 
     def wxproc(self, iparams):
         """Fetch the NWS forecasts and write wx.html, which tidehtml.py
@@ -136,11 +173,11 @@ class CreateWxHTML:
             when = tidetime.format_time(last_good_time, 'datetime')
             html = self._notice(
               f'Forecast as of {when} -- the National Weather Service has '
-              f'not responded since {since}') + last_good
+              f'not sent a current forecast since {since}') + last_good
         else:
             html = self._notice(
               f'Five Day Weather Forecast unavailable -- the National Weather '
-              f'Service has not responded since {since}')
+              f'Service has not sent a current forecast since {since}')
         try:
             self._write('wx.html', html + self.TRAILER)
         except Exception as errmsg:
@@ -183,6 +220,7 @@ class CreateWxHTML:
             raise ForecastUnavailable(f'5-day forecast: unreadable reply ({errmsg})')
         if not dofw:
             raise ForecastUnavailable('5-day forecast: reply has no forecast periods')
+        self._check_age(loadedic['properties'], '5-day forecast', dofw)
         self.outfile.write ('<tr valign="middle">\n')
         names = []
         windspds = []
@@ -290,6 +328,7 @@ class CreateWxHTML:
             weatherList = []
             dumpedic = json.dumps(result)
             loadedic = json.loads(dumpedic)
+            self._check_age(loadedic['properties'], 'marine forecast')
             winddir = loadedic['properties']['windDirection']['values']
             windspeed = loadedic['properties']['windSpeed']['values']
             windgust = loadedic['properties']['windGust']['values']

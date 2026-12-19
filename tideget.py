@@ -63,10 +63,37 @@ class GetWeather:
         # history in the ndbcdata table.
         self.ndbc_history = []
         self.rain_24h = 0.0
+        # Sources whose newest observation was too old at the last read
+        # (see _too_old), so a stale spell is logged once, not every read.
+        self._stale_sources = set()
         current_time = datetime.now()
         self.message_time = current_time.strftime(
           self.cons.TIME_FORMAT)
        
+    # Current conditions older than this are not shown or used for alerts:
+    # the weather station (or the service) has stopped updating, and its
+    # last reading would otherwise stay on the display indefinitely.
+    WEATHER_MAX_AGE = timedelta(hours=2)
+
+    def _too_old(self, source, obs_dt):
+        """True if obs_dt (local, naive) is older than WEATHER_MAX_AGE.
+        Logs when a source goes stale and when it is current again."""
+        if obs_dt is None:
+            return False
+        age = datetime.now() - obs_dt
+        if age > self.WEATHER_MAX_AGE:
+            if source not in self._stale_sources:
+                self._stale_sources.add(source)
+                logging.warning(
+                  f'{source}: newest observation is from '
+                  f'{obs_dt:%Y-%m-%d %H:%M} ({age.total_seconds()/3600:.1f} h '
+                  f'old); current weather not shown until it updates')
+            return True
+        if source in self._stale_sources:
+            self._stale_sources.discard(source)
+            logging.warning(f'{source}: observations current again')
+        return False
+
     def weather_underground(self, tide_only):
         #print ('getting wx underground')
         if tide_only: return {}
@@ -130,12 +157,15 @@ class GetWeather:
             loadedic = json.loads(dumpedic)
             observations = loadedic['observations']
             obs_time  = ''
+            this_time = None
             try:
                 this_time = datetime.strptime(observations[0]['obsTimeLocal'], "%Y-%m-%d %H:%M:%S")
                 obs_time = datetime.strftime(this_time, '%b %d, %Y %H:%M')
             except:
                 print (observations[0]['obsTimeLocal'])
                 #pass
+            if self._too_old('Weather Underground', this_time):
+                return {}
             weather = {
               'temperature': self.val.var_type(observations[0]['imperial']['temp'], float),
               'humidity': self.val.var_type(observations[0]['humidity'], int),
@@ -254,6 +284,8 @@ class GetWeather:
         except ValueError as errmsg:
             logging.warning('Error processing OpenWeatherMap response '+str(errmsg), exc_info=True)
             return {}
+        if self._too_old('OpenWeatherMap', datetime.fromtimestamp(dtime)):
+            return {}
         weather['obs_time'] = datetime.strftime(datetime.fromtimestamp(dtime),'%b %d, %Y %H:%M')
         temperature = main['temp']
         tempcel = (temperature-32)/1.8
@@ -340,6 +372,14 @@ class GetWeather:
             loadedic = json.loads(dumpedic)
             sense = loadedic['sensors']
             mytime = loadedic['generated_at']
+            # generated_at is when WeatherLink made the reply; the
+            # reading's own time is the sensor's ts, when present.
+            try:
+                mytime = sense[0]['data'][0]['ts']
+            except (KeyError, IndexError, TypeError):
+                pass
+            if self._too_old('WeatherLink', datetime.fromtimestamp(mytime)):
+                return {}
             obs_time = datetime.fromtimestamp(mytime)            
             obs_time = datetime.strftime(obs_time, '%b %d, %Y %H:%M')
 
