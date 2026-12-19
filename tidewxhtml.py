@@ -8,13 +8,15 @@ enough to open water for that data to exist. Both tables are written
 directly as raw HTML into wx.html, which tidehtml.py appends to tide.html.
 
 On a failure (an error reply, a timeout, no connection, an unreadable
-reply) the reason is logged once per outage, and wx.html shows either
-the last good forecast under a notice giving its time -- for up to
-FORECAST_GRACE after it -- or, after that, only a notice that the
-forecast is unavailable, so an old forecast is never shown as current.
-A marine forecast failure alone keeps the 5-day forecast and puts a
-note in place of the marine rows. iparams.wxtime records the last
-successful update.
+or out-of-date reply) the reason is logged at every attempt. For
+FORECAST_QUIET after the last good forecast, wx.html keeps showing it
+unchanged: forecasts change slowly, and a brief NWS outage isn't worth
+a banner. After that the last good forecast is shown under a notice
+giving its time, until FORECAST_GRACE after it; then only a notice
+that the forecast is unavailable, so an old forecast is never shown as
+current. A marine forecast failure alone keeps the 5-day forecast and
+reuses the last good marine rows for FORECAST_QUIET, then puts a note
+in their place. iparams.wxtime records the last successful update.
 """
 import requests
 import json
@@ -42,6 +44,7 @@ class CreateWxHTML:
         self.filetag = ''
         self.outfile = 0        
         self._failing_since = None   # first failed fetch of the current outage
+        self._last_marine = None     # (time, html) of the last good marine rows
         self.sqlcon = sqlite3.connect(f'{self.sqlpath}')
         self.sqlcur = self.sqlcon.cursor()
     #
@@ -55,10 +58,11 @@ class CreateWxHTML:
         local_time = str(local_tz.normalize(local_time))[:-6]
         return (local_time)
         
-    # A failed fetch keeps the last good forecast on tide.html, marked
-    # with its time, for up to this long; after that it is replaced by
-    # an "unavailable" notice.
-    FORECAST_GRACE = timedelta(hours=3)
+    # After a failed fetch the last good forecast stays on tide.html as
+    # it is for FORECAST_QUIET; then under a notice giving its time until
+    # FORECAST_GRACE; after that it is replaced by an "unavailable" notice.
+    FORECAST_QUIET = timedelta(hours=4)
+    FORECAST_GRACE = timedelta(hours=12)
     # The last complete forecast, kept to re-show during the grace period.
     LAST_GOOD = 'wx_last_good.html'
     TRAILER = (
@@ -169,7 +173,10 @@ class CreateWxHTML:
         except OSError:
             last_good = None
         since = tidetime.format_time(self._failing_since, 'datetime')
-        if last_good and now - last_good_time <= self.FORECAST_GRACE:
+        if last_good and now - last_good_time <= self.FORECAST_QUIET:
+            # A short outage: keep the last good forecast, no banner.
+            html = last_good
+        elif last_good and now - last_good_time <= self.FORECAST_GRACE:
             when = tidetime.format_time(last_good_time, 'datetime')
             html = self._notice(
               f'Forecast as of {when} -- the National Weather Service has '
@@ -772,12 +779,18 @@ class CreateWxHTML:
             self.outfile.write ('</tr>\n')
             self.outfile.write ('</table>\n')
             marine_html = self.outfile.getvalue()
+            self._last_marine = (current_time, marine_html)
         except Exception as errmsg:
             logging.warning(f'NWS forecast: marine forecast unavailable: {errmsg}')
-            marine_html = (
-              f'<tr><td colspan="{nbrcols}" style="text-align: center;">'
-              'Marine forecast unavailable -- the National Weather Service '
-              'did not respond</td></tr>\n</table>\n')
+            if (self._last_marine and
+              current_time - self._last_marine[0] <= self.FORECAST_QUIET):
+                # A short outage: keep the last good marine rows.
+                marine_html = self._last_marine[1]
+            else:
+                marine_html = (
+                  f'<tr><td colspan="{nbrcols}" style="text-align: center;">'
+                  'Marine forecast unavailable -- the National Weather Service '
+                  'has not sent a current marine forecast</td></tr>\n</table>\n')
         finally:
             self.outfile = main_out
         self.outfile.write(marine_html)
