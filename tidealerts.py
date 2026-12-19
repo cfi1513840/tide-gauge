@@ -204,6 +204,9 @@ class TideAlerts:
         self._water_trend = (now, trend)
         return trend
 
+    # Same limit as the buoy section of tide.html and the Tk display.
+    NDBC_MAX_AGE = timedelta(hours=4)
+
     def check_alerts(self, tide, weather, ndbc_data, sunrise, sunset, debug,
       stationid=None, candidate_time=None):
         # tide_average and the outlier tracker are both single, shared
@@ -263,6 +266,16 @@ class TideAlerts:
         wind_direction = weather.get('wind_direction_symbol')
         tide_level = tide
         water_temp = to_float_or_none(ndbc_data.get('Water Temperature'))
+        # A buoy report older than NDBC_MAX_AGE (a buoy offline, often for
+        # days) is not used, the same limit tide.html and the Tk display
+        # apply before showing it.
+        try:
+            report_time = datetime.strptime(
+              ndbc_data.get('DateTime'), '%b %d, %Y %H:%M')
+            if datetime.now() - report_time > self.NDBC_MAX_AGE:
+                water_temp = None
+        except (TypeError, ValueError):
+            water_temp = None
         # Trend history is sampled on wall-clock time, not candidate_time:
         # the weather values are current observations even when the tide
         # reading being checked is an older one from a Notecard batch.
