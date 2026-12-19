@@ -375,6 +375,16 @@ class TideDisplay:
             else:               
                 self.baro_tk_var.set(str(baro))
             self.last_baro = float(baro)
+        else:
+            # No current observation (a failed read, or one too old to
+            # use): clear the old values rather than leave them on screen,
+            # as tide.html does, and say so where the time goes.
+            self.local_wx_time_tk_var.set('Not Reporting')
+            for var in (self.wind_speed_tk_var, self.temperature_tk_var,
+              self.wind_gust_tk_var, self.humidity_tk_var,
+              self.dew_point_tk_var, self.rain_rate_tk_var,
+              self.rain_today_tk_var, self.baro_tk_var):
+                var.set('')
         if ndbc_data:
             self.ndbc_time_tk_var.set('Not Reporting')
             self.ndbc_wind_tk_var.set('')
