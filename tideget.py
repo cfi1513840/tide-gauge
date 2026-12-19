@@ -670,23 +670,18 @@ class ReadSensor:
                 return data_dict
             if self.trace:
                 logging.warning(f'LORA_TRACE: {port} received {raw!r}')
-            try:
-                text = raw.decode().strip()
-            except Exception:
-                return self._discard(port, 'not text', raw)
-            # The receiver's own status lines, not sensor packets: the
-            # heltec_unofficial library's RADIOLIB() macros print
-            # "[RadioLib] radio.startReceive(...) returned 0 (ERR_NONE)"
-            # after each radio call. A success is ignored (traced only);
-            # anything else is a radio error worth seeing, logged at most
-            # hourly per message.
-            if text.startswith('[RadioLib]'):
-                if '(ERR_NONE)' in text:
-                    return {}
-                return self._discard(port, 'receiver reported a radio error', raw)
+            # Only sensor packets -- lines starting with "S" -- are checked
+            # and logged when they fail a check. Anything else the receiver
+            # prints (its startup banner, [RadioLib] status lines, partial
+            # or garbled lines) is dropped without a log entry, shown only
+            # under LORA_TRACE.
+            text = raw.decode(errors='replace').strip()
+            if not text.startswith('S'):
+                if self.trace:
+                    logging.warning(f'LORA_TRACE: {port} ignored (not a sensor '
+                                    f'packet): {raw!r}')
+                return {}
             packet = text.split(',')
-            if not packet[0] or packet[0][0] != 'S':
-                return self._discard(port, "does not start with 'S'", raw)
             reason = None
             for field in packet:
                 if field != '' and field[0].isalpha():
