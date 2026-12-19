@@ -115,9 +115,15 @@ class CreateWxHTML:
           f'{text}</td></tr>\n</table>\n')
 
     def _unavailable(self, now, reason):
+        # Every failed attempt is logged (at most hourly, as fetches are),
+        # so the log shows each try and its reason during an outage.
         if self._failing_since is None:
             self._failing_since = now
             logging.warning(f'NWS forecast: not updated: {reason}')
+        else:
+            logging.warning(
+              f'NWS forecast: still not updated (failing since '
+              f'{self._failing_since:%Y-%m-%d %H:%M}): {reason}')
         last_good_time = None
         try:
             last_good_time = datetime.fromtimestamp(os.path.getmtime(self.LAST_GOOD))

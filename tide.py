@@ -180,6 +180,9 @@ class Tide:
         # Set once the admins have been told local InfluxDB is refusing
         # writes, so they get one alert and one all-clear per outage.
         self.local_write_alerted = False
+        # Clock hour of the last NWS forecast fetch: fetched on the first
+        # once-a-minute pass of each new hour (see main()).
+        self.wx_hour = None
         state.debug = 0
         self.tide1 = 0
         self.tide2 = 0
@@ -279,6 +282,7 @@ class Tide:
         if self.weather:
             db.insert_weather(self.weather)
             wxhtml.wxproc(self.iparams_dict)
+            self.wx_hour = datetime.now().hour
         self.ndbc_data = getwx.read_NDBC_station(self.tide_only)
         if self.ndbc_data:
             db.insert_ndbc_data(self.ndbc_data, True, getwx.ndbc_history)
@@ -631,7 +635,11 @@ class Tide:
                     self.ndbc_data = db.fetch_ndbc()
                     if self.display:
                         self.display.update(self.weather, self.ndbc_data)
-                if current_minute == '00':
+                if self.current_time.hour != self.wx_hour:
+                    # Once per clock hour, on the first pass of the hour.
+                    # Checking for minute 00 instead could skip an hour
+                    # when a slow cycle moved this pass from :59 to :01.
+                    self.wx_hour = self.current_time.hour
                     wxhtml.wxproc(self.iparams_dict)
                 if self.sensor_read_list:
                     last_sensor_read = self.sensor_read_list[len(self.sensor_read_list)-1]
