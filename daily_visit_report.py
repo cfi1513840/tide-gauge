@@ -75,14 +75,15 @@ class DailyVisitReport:
     # tide.html auto-refreshes itself every 5 minutes. A repeat hit from the
     # same host is treated as an auto refresh (rather than a fresh page load)
     # only if BOTH hold: its Referer is the tide page itself, AND it lands
-    # within +/- AUTO_REFRESH_TOLERANCE_SECONDS of exactly
-    # AUTO_REFRESH_INTERVAL_SECONDS after that host's last tide.html hit.
-    # A manual reload landing by chance in that narrow window is considered
-    # negligibly unlikely.
+    # AUTO_REFRESH_MIN_SECONDS to AUTO_REFRESH_MAX_SECONDS after that host's
+    # previous tide.html hit. The 5 minutes run from when the page finished
+    # loading, and some browsers run late (older iPads refresh every 306-330
+    # s), so the window reaches well past 300 s; a manual reload landing by
+    # chance in it is considered negligibly unlikely.
     AUTO_REFRESH_CATEGORY = "Tide & Weather"
     AUTO_REFRESH_SOURCE_PATH = "/tide.html"
-    AUTO_REFRESH_INTERVAL_SECONDS = 300
-    AUTO_REFRESH_TOLERANCE_SECONDS = 5
+    AUTO_REFRESH_MIN_SECONDS = 295
+    AUTO_REFRESH_MAX_SECONDS = 360
     # How many of a host's most recent tide.html hits to check a new hit
     # against (not just the single most recent). 3 comfortably covers a
     # visitor with two or three tabs/windows open at once without
@@ -179,9 +180,8 @@ class DailyVisitReport:
         True if this hit looks like tide.html's self-triggered 5-minute
         refresh rather than a fresh page load: the Referer must be the tide
         page itself, and the gap since ANY of this host's recent tide.html
-        hits (not just the most recent one) must fall within
-        AUTO_REFRESH_TOLERANCE_SECONDS of exactly
-        AUTO_REFRESH_INTERVAL_SECONDS. Checking multiple recent hits (see
+        hits (not just the most recent one) must be
+        AUTO_REFRESH_MIN_SECONDS to AUTO_REFRESH_MAX_SECONDS. Checking multiple recent hits (see
         AUTO_REFRESH_RECENT_HITS) correctly recognizes a visitor running
         more than one independently-refreshing tab/window from the same
         host, which a single-last-seen-timestamp check cannot.
@@ -193,8 +193,9 @@ class DailyVisitReport:
             return False
 
         return any(
-          abs((line_time - prior).total_seconds() - self.AUTO_REFRESH_INTERVAL_SECONDS)
-          <= self.AUTO_REFRESH_TOLERANCE_SECONDS
+          self.AUTO_REFRESH_MIN_SECONDS
+          <= (line_time - prior).total_seconds()
+          <= self.AUTO_REFRESH_MAX_SECONDS
           for prior in recent_seen[host]
         )
 

@@ -660,14 +660,15 @@ class DailyVisitReport:
     # tide.html auto-refreshes itself every 5 minutes. A repeat hit from the
     # same host is treated as an auto refresh (rather than a fresh page load)
     # only if BOTH hold: its Referer is the tide page itself, AND it lands
-    # within +/- AUTO_REFRESH_TOLERANCE_SECONDS of exactly
-    # AUTO_REFRESH_INTERVAL_SECONDS after that host's last tide.html hit.
-    # A manual reload landing by chance in that narrow window is considered
-    # negligibly unlikely.
+    # AUTO_REFRESH_MIN_SECONDS to AUTO_REFRESH_MAX_SECONDS after that host's
+    # previous tide.html hit. The 5 minutes run from when the page finished
+    # loading, and some browsers run late (older iPads refresh every 306-330
+    # s), so the window reaches well past 300 s; a manual reload landing by
+    # chance in it is considered negligibly unlikely.
     AUTO_REFRESH_CATEGORY = "Tide & Weather"
     AUTO_REFRESH_SOURCE_PATH = "/tide.html"
-    AUTO_REFRESH_INTERVAL_SECONDS = 300
-    AUTO_REFRESH_TOLERANCE_SECONDS = 5
+    AUTO_REFRESH_MIN_SECONDS = 295
+    AUTO_REFRESH_MAX_SECONDS = 360
 
     def __init__(self, log_path: str = "/var/log/apache2/access.log.1"):
         self.log_path = Path(log_path)
@@ -753,8 +754,8 @@ class DailyVisitReport:
         True if this hit looks like tide.html's self-triggered 5-minute
         refresh rather than a fresh page load: the Referer must be the tide
         page itself, and the gap since this host's last tide.html hit must
-        fall within AUTO_REFRESH_TOLERANCE_SECONDS of exactly
-        AUTO_REFRESH_INTERVAL_SECONDS.
+        be AUTO_REFRESH_MIN_SECONDS to
+        AUTO_REFRESH_MAX_SECONDS.
         """
         if line_time is None or host not in last_seen:
             return False
@@ -763,7 +764,7 @@ class DailyVisitReport:
             return False
 
         gap = (line_time - last_seen[host]).total_seconds()
-        return abs(gap - self.AUTO_REFRESH_INTERVAL_SECONDS) <= self.AUTO_REFRESH_TOLERANCE_SECONDS
+        return self.AUTO_REFRESH_MIN_SECONDS <= gap <= self.AUTO_REFRESH_MAX_SECONDS
 
     def _extract_path(self, request_line: str) -> Optional[str]:
         """

@@ -132,7 +132,7 @@ def collect_host_activity(
             session_start, last_hit = open_sessions[host]
             if is_refresh_eligible:
                 continues_session = report._is_auto_refresh(
-                    host, line_time, referer, {host: last_hit}
+                    host, line_time, referer, {host: [last_hit]}
                 )
             else:
                 # No auto-refresh signature defined for this category --
@@ -140,7 +140,7 @@ def collect_host_activity(
                 # as "the same visit" so a quick manual double-click
                 # doesn't get logged as two separate sessions.
                 gap = (line_time - last_hit).total_seconds()
-                continues_session = gap <= report.AUTO_REFRESH_INTERVAL_SECONDS
+                continues_session = gap <= report.AUTO_REFRESH_MAX_SECONDS
 
         if continues_session:
             session_start, _ = open_sessions[host]
