@@ -77,9 +77,13 @@ class CreateWxHTML:
 
     # api.weather.gov sometimes answers from a cache with an out-of-date
     # forecast and a normal HTTP 200. A forecast issued longer ago than
-    # this (offices update theirs several times a day), or whose first
-    # period has already ended, is treated as a failed fetch.
+    # FORECAST_MAX_AGE (offices update theirs several times a day), or
+    # whose first period ended more than PERIOD_ENDED_SLACK ago, is
+    # treated as a failed fetch. The slack allows for the new 6 AM / 6 PM
+    # forecast appearing some time after the hour: a fetch at 06:01 still
+    # gets the one whose first period ended at 06:00.
     FORECAST_MAX_AGE = timedelta(hours=18)
+    PERIOD_ENDED_SLACK = timedelta(hours=6)
 
     @staticmethod
     def _nws_time(text):
@@ -106,7 +110,7 @@ class CreateWxHTML:
                 first_end = self._nws_time(periods[0]['endTime'])
             except (KeyError, ValueError, TypeError):
                 return
-            if first_end < now:
+            if now - first_end > self.PERIOD_ENDED_SLACK:
                 local = first_end.astimezone().replace(tzinfo=None)
                 raise ForecastUnavailable(
                   f'{what}: NWS sent a forecast whose first period ended '
